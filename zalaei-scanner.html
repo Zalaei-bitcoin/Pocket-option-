@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>ماسح Zalaei</title>
+<style>
+:root{--g:#c9a44c;--bg:#0c1f19;box-sizing:border-box;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:#f2efe4;font:16px/1.6 -apple-system,Tahoma,sans-serif}
+main{max-width:480px;margin:auto;padding:14px}
+h1{font-size:1.2rem;color:var(--g);margin:0 0 10px;display:flex;justify-content:space-between}
+#view{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:3/4;border:2px solid var(--g)}
+video,#shot{width:100%;height:100%;object-fit:cover;display:block}
+#shot{position:absolute;inset:0;display:none}
+.br{position:absolute;inset:12%;border:2px dashed var(--g);border-radius:10px;pointer-events:none}
+#line{position:absolute;left:0;right:0;height:3px;background:#a3e635;box-shadow:0 0 16px 6px #a3e63588;display:none;animation:s 1.1s linear infinite alternate}
+@keyframes s{from{top:0}to{top:100%}}
+.d{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}
+button{font:inherit;border:1px solid var(--g);background:none;color:inherit;border-radius:10px;padding:10px 2px}
+button[aria-pressed=true],#snap{background:var(--g);color:#10261f;font-weight:700}
+#snap{width:100%;padding:14px;font-size:1.1rem}
+button:disabled{opacity:.5}
+#out{margin-top:12px;border-radius:14px;padding:14px;text-align:center;background:#0a1a15;min-height:70px}
+#out b{display:block;font-size:3rem;line-height:1.2}
+#out ul{list-style:none;padding:0;margin:6px 0 0;font-size:.85rem}
+small{display:block;opacity:.65;margin-top:10px;font-size:.75rem}
+#set{display:none;margin-top:10px}
+input{width:100%;padding:10px;border-radius:8px;border:1px solid var(--g);background:#0a1a15;color:inherit;margin-bottom:6px}
+</style>
+</head>
+<body><main>
+<h1>ماسح Zalaei <button id="gear" style="padding:2px 10px">⚙︎</button></h1>
+<div id="set"><input id="key" type="password" placeholder="مفتاح Anthropic API" autocomplete="off"><button id="save" style="width:100%">حفظ على هذا الجوال</button></div>
+<div id="view"><video id="v" playsinline muted autoplay></video><img id="shot" alt=""><div class="br"></div><div id="line"></div></div>
+<div class="d" id="d"></div>
+<button id="snap">التقط وحلّل</button>
+<div id="out">وجّه الكاميرا على الشارت</div>
+<small>قراءة تقديرية، لا تنفذ صفقات ولا تضمن النتائج. جرّب على الحساب التجريبي أولاً.</small>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+let min=1,stream,busy=false,timer;
+const K=()=>{try{return localStorage.getItem('zk')||''}catch(e){return ''}};
+[['5 ث',5/60],['15 ث',15/60],['1 د',1],['3 د',3],['5 د',5],['15 د',15],['30 د',30]].forEach(([t,v],i)=>{
+  const b=document.createElement('button');b.textContent=t;b.setAttribute('aria-pressed',v===1);
+  b.onclick=()=>{min=v;[...$('d').children].forEach(x=>x.setAttribute('aria-pressed',x===b))};$('d').append(b)});
+$('d').style.gridTemplateColumns='repeat(4,1fr)';
+$('gear').onclick=()=>$('set').style.display=$('set').style.display==='block'?'none':'block';
+$('save').onclick=()=>{try{localStorage.setItem('zk',$('key').value.trim());$('key').value='';$('set').style.display='none';$('out').textContent='تم حفظ المفتاح'}catch(e){$('out').textContent='تعذر الحفظ'}};
+async function cam(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});
+    $('v').srcObject=stream;
+  }catch(e){$('out').textContent='اسمح للكاميرا من إعدادات سفاري لهذا الموقع'}
+}
+cam();
+if(!K())$('set').style.display='block';
+$('snap').onclick=async()=>{
+  if(busy)return;
+  const v=$('v');if(!v.videoWidth){$('out').textContent='الكاميرا غير جاهزة';return}
+  if(!K()){$('set').style.display='block';$('out').textContent='أدخل المفتاح أولاً';return}
+  busy=true;$('snap').disabled=true;clearInterval(timer);
+  const k=Math.min(1,1100/Math.max(v.videoWidth,v.videoHeight));
+  const c=document.createElement('canvas');c.width=v.videoWidth*k;c.height=v.videoHeight*k;
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  const data=c.toDataURL('image/jpeg',.85);
+  $('shot').src=data;$('shot').style.display='block';$('line').style.display='block';
+  $('out').style.background='';$('out').textContent='جارٍ المسح…';
+  const t0=Date.now();
+  try{
+    const dur=min<1?Math.round(min*60)+' ثانية':min+' دقيقة';
+    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+      headers:{'content-type':'application/json','x-api-key':K(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-haiku-5-5',max_tokens:1000,messages:[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/jpeg',data:data.split(',')[1]}},
+        {type:'text',text:`الصورة التقطت بكاميرا لشاشة تداول. حلل الشارت لصفقة مدتها ${dur}. المنهج: اختراق منطقة ثم شمعة تأكيد ثم الدخول في الثالثة. انظر لآخر 3 شموع ومؤشرات RSI والستوكاستك إن ظهرت، ولا تتبع الاتجاه العام تلقائياً. اعتمد على ما تراه فقط. أجب بـ JSON فقط: {"side":"buy"|"sell"|"none","strong":true إن اكتملت شروط المنهج وإلا false,"why":["سبب قصير","سبب قصير"]}. استخدم none إن لم يظهر شارت مقروء.`}]}]})});
+    if(!r.ok)throw new Error(r.status===401?'المفتاح غير صحيح':'خطأ '+r.status);
+    const d=await r.json();
+    const t=d.content.filter(x=>x.type==='text').map(x=>x.text).join('');
+    const j=JSON.parse(t.match(/\{[\s\S]*\}/)[0]);
+    show(j,Math.round((Date.now()-t0)/1000));
+  }catch(e){$('out').textContent=e.message&&e.message.length<40?e.message:'تعذّر التحليل، أعد المحاولة'}
+  $('line').style.display='none';$('shot').style.display='none';
+  busy=false;$('snap').disabled=false;
+};
+function show(j,sec){
+  const o=$('out');
+  if(!['buy','sell'].includes(j.side)){o.textContent='الصورة غير واضحة، قرّب الكاميرا';return}
+  o.style.background=j.side==='buy'?'#15803d':'#b91c1c';
+  const b=document.createElement('b');b.textContent=j.side==='buy'?'شراء':'بيع';
+  const m=document.createElement('div');m.textContent=(j.strong?'قوية':'ضعيفة')+' · تأخير '+sec+' ث';
+  const ul=document.createElement('ul');(j.why||[]).slice(0,2).forEach(w=>{const li=document.createElement('li');li.textContent=w;ul.append(li)});
+  const c=document.createElement('div');c.style.marginTop='6px';
+  o.replaceChildren(b,m,ul,c);
+  let left=Math.round(min*60);
+  const tick=()=>{c.textContent=left>0?'⏱ '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):'انتهت المدة';if(left--<=0)clearInterval(timer)};
+  timer=setInterval(tick,1000);tick();
+}
+</script>
+</body></html>
